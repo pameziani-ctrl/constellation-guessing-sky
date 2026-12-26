@@ -28,3 +28,7 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project architecture
+- Keep the sky and its SVG interaction in `src/components/universe`; share validation and deterministic star coordinates in `src/lib/universe.ts` so rendering and tests use the same rules.
+- Store stories and visitor discoveries in Lovable Cloud; keep author names in a non-readable table and reveal them only through the authenticated guessing function, so exploring the sky never leaks answers.

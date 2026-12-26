@@ -1,23 +1,71 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute } from '@tanstack/react-router';
+import { queryOptions, useSuspenseQuery, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { ArrowRight, ArrowLeft, Sparkles, Orbit, Check, LockKeyhole, Volume2, VolumeX, Undo2, X, Compass } from 'lucide-react';
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { Sky, StarMark } from '@/components/universe/sky';
+import { supabase } from '@/integrations/supabase/client';
+import { getSky } from '@/lib/universe.functions';
+import { canPublish, finalMessage, isComplete, type Constellation, type Discovery } from '@/lib/universe';
 
-// The home route ships no og:image, so serve-time hosting can inject the
-// project's social preview (explicit og:image or latest screenshot).
-export const Route = createFileRoute("/")({
-  component: Index,
+const skyQuery = queryOptions({queryKey:['sky'],queryFn:()=>getSky()});
+export const Route = createFileRoute('/')({
+ head:()=>({meta:[{title:'Our Little Universe — A universe made for you'},{name:'description',content:'A sky full of stories, a constellation of people who love you. Leave a star and discover a little universe made just for you.'},{property:'og:title',content:'Our Little Universe'},{property:'og:description',content:'Some people make your world a little brighter. This sky is made of them.'},{property:'og:type',content:'website'},{name:'twitter:card',content:'summary_large_image'}]}),
+ loader:({context})=>context.queryClient.ensureQueryData(skyQuery),
+ component:Universe,
+ errorComponent:({error})=><main className="loading-sky"><StarMark/><h1>The stars are taking a moment.</h1><p>{error instanceof Error?error.message:'Please try again.'}</p><button className="primary-button" onClick={()=>window.location.reload()}>Try again</button></main>,
+ notFoundComponent:()=> <main className="loading-sky">This corner of the universe is still undiscovered.</main>,
 });
 
-// IMPORTANT: Replace this placeholder. See ./README.md for routing conventions.
-function Index() {
-  return (
-    <div
-      className="flex min-h-screen items-center justify-center"
-      style={{ backgroundColor: "#fcfbf8" }}
-    >
-      <img
-        data-lovable-blank-page-placeholder="REMOVE_THIS"
-        src="https://cdn.gpteng.co/blank-app-v1.svg"
-        alt="Your app will live here!"
-      />
-    </div>
-  );
+function Universe() {
+ const {data:stories}=useSuspenseQuery(skyQuery);
+ const qc=useQueryClient();
+ const [mode,setMode]=useState<'welcome'|'explore'|'create'>('welcome');
+ const [visitor,setVisitor]=useState('');
+ const [ready,setReady]=useState(false);
+ const [sessionError,setSessionError]=useState('');
+ const [motion,setMotion]=useState(true);
+ const [info,setInfo]=useState(false);
+ const [selected,setSelected]=useState<number[]>([]);
+ const [author,setAuthor]=useState('');
+ const [name,setName]=useState('');
+ const [message,setMessage]=useState('');
+ const [preview,setPreview]=useState(false);
+ const [saved,setSaved]=useState(false);
+ const [opened,setOpened]=useState<Constellation|null>(null);
+ const [guess,setGuess]=useState('');
+ const [feedback,setFeedback]=useState('');
+ const [finalOpen,setFinalOpen]=useState(false);
+ const [collection,setCollection]=useState(false);
+ useEffect(()=>{setReady(true);setMotion(!window.matchMedia('(prefers-reduced-motion: reduce)').matches);let live=true;
+  async function connect(){const {data:{session}}=await supabase.auth.getSession();if(session){if(live)setVisitor(session.user.id);return;}const {data,error}=await supabase.auth.signInAnonymously();if(live){if(error)setSessionError('Your place in the sky could not be saved. Refresh to try again.');else if(data.user)setVisitor(data.user.id);}}
+  void connect();return()=>{live=false;};
+ },[]);
+ const {data:discoveries=[]}=useQuery({queryKey:['discoveries',visitor],enabled:!!visitor,queryFn:async()=>{const result:Discovery[]=[];for(let offset=0;;){const {data,error}=await supabase.from('discoveries').select('constellation_id,author').order('constellation_id').range(offset,offset+199);if(error)throw error;if(!data?.length)break;result.push(...data);offset+=data.length;}return result;}});
+ const complete=isComplete(stories,discoveries);
+ const currentDiscovery=discoveries.find(d=>d.constellation_id===opened?.id);
+ const save=useMutation({mutationFn:async()=>{if(!visitor)throw new Error('Your sky is still connecting. Please try again.');if(!canPublish(name,author,message,selected))throw new Error('Add your name, a title, a message, and 3 to 12 stars.');const {data,error}=await supabase.rpc('add_constellation',{p_name:name.trim(),p_author:author.trim(),p_message:message.trim(),p_points:selected});if(error)throw new Error('Your constellation could not be saved. Please try again.');return data;},onSuccess:async()=>{await qc.invalidateQueries({queryKey:['sky']});setSaved(true);setPreview(false);}});
+ const guessMutation=useMutation({mutationFn:async()=>{if(!opened||!visitor)throw new Error('Your sky is still connecting. Please try again.');const {data,error}=await supabase.rpc('guess_constellation',{p_id:opened.id,p_guess:guess});if(error)throw new Error('Your guess could not be checked. Please try again.');return data;},onSuccess:async answer=>{if(answer){setFeedback('A little more of your universe, found.');await qc.invalidateQueries({queryKey:['discoveries',visitor]});}else setFeedback('Not quite. Think of someone who makes your world brighter, and try again.');}});
+ function startCreating(){setMode('create');setAuthor('');setName('');setMessage('');setSelected([]);setPreview(false);setSaved(false);save.reset();}
+ function select(id:number){setSelected(prev=>prev.includes(id)?prev.filter(p=>p!==id):prev.length<12?[...prev,id]:prev);}
+ function open(s:Constellation){setOpened(s);setGuess('');setFeedback('');guessMutation.reset();}
+ return <main className={`universe mode-${mode}`} data-testid={ready?'universe-ready':'universe-loading'}>
+ <Sky stories={stories} discoveries={discoveries} mode={mode} selected={selected} onSelect={select} onOpen={open} motion={motion}/>
+ <header className="site-header"><button className="brand" onClick={()=>setMode('welcome')} aria-label="Our Little Universe home"><StarMark/><span>our little universe<span className="brand-subtitle">A SKY FULL OF US</span></span></button><nav aria-label="Main navigation"><button className="quiet-button experience-link" onClick={()=>setInfo(true)}>The experience</button><span className="nav-divider"/><button className="header-create" onClick={startCreating}><Sparkles size={15}/><span>Leave a star</span><ArrowRight size={15}/></button></nav></header>
+ {mode==='welcome'?<>
+ <section className="welcome"><div className="eyebrow"><span/> SOME CONNECTIONS ARE WRITTEN IN THE STARS <span/></div><h1>A universe<br/>made <em>for you.</em></h1><p>Some people make your world a little brighter.<br/>This sky is made of them.</p><button className="primary-button enter-button" onClick={()=>setMode('explore')}>Enter our universe <ArrowRight size={17}/></button><div className="welcome-note"><Sparkles size={12}/> A little wonder. A lot of love.</div></section>
+ <div className="welcome-bottom"><div className="tiny-orbit"><Orbit size={19}/></div><p>Every star has a story.<br/><span>Every constellation, someone who cares.</span></p><button className="sky-count" onClick={()=>setMode('explore')}><span className="status-dot"/>{stories.length} constellations waiting to be discovered <ArrowRight size={13}/></button></div>
+ </>:<>
+ <div className="explore-heading"><button className="back-link" onClick={()=>setMode('welcome')}><ArrowLeft size={14}/> Back to the beginning</button><div className="eyebrow">{mode==='create'?'A LITTLE PIECE OF YOU':'FOLLOW THE LIGHT'}</div><h1>{mode==='create'?'Leave your mark.':'Every star, a story.'}</h1><p>{mode==='create'?'Choose 3–12 stars. We’ll connect the dots.':'Find a constellation. Read a memory. Discover your people.'}</p></div>
+ {mode==='create'&&<aside className="create-panel"><div className="panel-top"><StarMark/><span>YOUR CONSTELLATION</span><button aria-label="Close contributor mode" onClick={()=>setMode('explore')}><X size={16}/></button></div>{saved?<div className="saved-state"><Check size={38}/><h2>You’re part of the sky.</h2><p>Your constellation is shining, and your message is waiting to be found.</p><button className="primary-button" onClick={()=>setMode('explore')}>Explore the sky <ArrowRight size={16}/></button><button className="quiet-button" onClick={startCreating}>Make another constellation</button></div>:<><div className="selection-status"><span>{selected.length} stars selected</span><button onClick={()=>setSelected(prev=>prev.slice(0,-1))} disabled={!selected.length}><Undo2 size={14}/> Undo</button></div><div className="selection-dots">{Array.from({length:12},(_,i)=><span key={i} className={i<selected.length?'filled':''}/>)}</div><label htmlFor="author">Your name or nickname</label><input id="author" maxLength={60} value={author} onChange={e=>setAuthor(e.target.value)} placeholder="The name they know you by"/><label htmlFor="constellation-name">Name your constellation</label><input id="constellation-name" maxLength={60} value={name} onChange={e=>setName(e.target.value)} placeholder="Something only you could name"/><label htmlFor="message">A message from you</label><textarea id="message" maxLength={2000} value={message} onChange={e=>setMessage(e.target.value)} placeholder="A memory, a wish, a little thank you…" rows={5}/><span className="character-count">{message.length} / 2000</span><p className="privacy-note"><LockKeyhole size={12}/> Your message is shared in this sky. Your name stays secret until they guess it.</p>{sessionError&&<p role="alert">{sessionError}</p>}<button className="primary-button" disabled={!canPublish(name,author,message,selected)||!visitor} onClick={()=>setPreview(true)}>Preview constellation <ArrowRight size={15}/></button></> }</aside>}
+ {mode==='explore'&&<div className="explore-bottom"><button className="discovery-progress" onClick={()=>setCollection(true)}><Compass size={17}/><span>{discoveries.length} of {stories.length} constellations discovered</span><span className="progress-track"><span style={{width:`${stories.length?discoveries.length/stories.length*100:0}%`}}/></span></button><button className={`final-button ${complete?'unlocked':''}`} disabled={!complete} onClick={()=>setFinalOpen(true)}>{complete?<Sparkles size={15}/>:<LockKeyhole size={14}/>} {complete?'One last constellation':'A little secret, still waiting'}</button></div>}
+ {mode==='create'&&<div className="drawing-hint"><Sparkles size={14}/> Tap the bright stars to connect them <span>·</span> Drag to explore</div>}
+ </>}
+ <footer className="site-footer"><span>MADE OF MEMORIES. HELD TOGETHER BY YOU.</span><button onClick={()=>setMotion(!motion)} className="motion-button" aria-label={motion?'Pause sky animation':'Resume sky animation'}>{motion?<Volume2 size={15}/>:<VolumeX size={15}/>}<span>{motion?'A moment of stillness':'Let the sky sparkle'}</span></button></footer>
+ <Dialog open={info} onOpenChange={setInfo}><DialogContent className="universe-dialog"><StarMark className="dialog-star"/><div className="eyebrow">A SKY FULL OF US</div><DialogTitle>Small stars. Real connections.</DialogTitle><DialogDescription>Friends leave little pieces of themselves in the sky. You get to find them.</DialogDescription><div className="experience-steps"><p><span>01</span><strong>Leave a little light</strong>Choose stars, connect them, and leave a memory or a message.</p><p><span>02</span><strong>Find your people</strong>Explore a constellation and guess who left its story. A correct guess reveals their name.</p><p><span>03</span><strong>Discover the whole sky</strong>Find everyone to unlock one last anniversary constellation.</p></div><p className="sample-note">This sky starts with three sample stories. Their authors are Maya, Leo, and Noor. Your discoveries are remembered in this browser’s visitor session.</p><button className="primary-button" onClick={()=>{setInfo(false);setMode('explore');}}>Let’s explore <ArrowRight size={16}/></button></DialogContent></Dialog>
+ <Dialog open={preview} onOpenChange={setPreview}><DialogContent className="universe-dialog"><StarMark className="dialog-star"/><div className="eyebrow">READY TO SHINE</div><DialogTitle>{name}</DialogTitle><DialogDescription>Your constellation has {selected.length} stars. This is the story they’ll discover.</DialogDescription><blockquote>{message}</blockquote><p className="sample-note">From {author} · Your name will stay hidden until a correct guess.</p>{save.error&&<p className="form-feedback" role="alert">{save.error.message}</p>}<button className="primary-button" disabled={save.isPending} onClick={()=>save.mutate()}>{save.isPending?'Sending your stars…':'Send to the sky'}<Sparkles size={16}/></button><button className="quiet-button" onClick={()=>setPreview(false)}>Keep creating</button></DialogContent></Dialog>
+ <Dialog open={!!opened} onOpenChange={value=>{if(!value)setOpened(null);}}><DialogContent className={`universe-dialog ${currentDiscovery?'found-dialog':''}`}><StarMark className="dialog-star"/><div className="eyebrow">{currentDiscovery?'A CONNECTION, DISCOVERED':'SOMEONE LEFT YOU A LITTLE LIGHT'}</div><DialogTitle>{opened?.name}</DialogTitle><DialogDescription>{opened?.is_sample?'A sample constellation to start your journey.':'A story written in the stars, just for you.'}</DialogDescription><blockquote>{opened?.message}</blockquote>{currentDiscovery?<div className="author-reveal"><Check size={20}/><div>Written by <strong>{currentDiscovery.author}</strong></div><span>This constellation will keep shining.</span></div>:<form onSubmit={e=>{e.preventDefault();guessMutation.mutate();}}><label htmlFor="guess">Who do you think wrote this?</label><div className="guess-row"><input id="guess" value={guess} onChange={e=>setGuess(e.target.value)} placeholder="Their name or nickname" maxLength={60}/><button className="primary-button" type="submit" disabled={!guess.trim()||guessMutation.isPending||!visitor}>{guessMutation.isPending?'Checking…':'Take a guess'}<ArrowRight size={14}/></button></div>{opened?.is_sample&&<p className="sample-note">Try Maya, Leo, or Noor — these are sample stories.</p>}</form>}{feedback&&<p className="form-feedback" role="status">{feedback}</p>}{guessMutation.error&&<p role="alert">{guessMutation.error.message}</p>}</DialogContent></Dialog>
+ <Dialog open={collection} onOpenChange={setCollection}><DialogContent className="universe-dialog"><DialogTitle>Your corner of the universe</DialogTitle><DialogDescription>{discoveries.length} of {stories.length} stories discovered. Select one to follow its light.</DialogDescription><div className="story-list">{stories.map(s=><button key={s.id} onClick={()=>{setCollection(false);open(s);}}><StarMark/><span>{s.name}<small>{discoveries.find(d=>d.constellation_id===s.id)?.author??'A connection waiting to be found'}{s.is_sample?' · Sample':''}</small></span>{discoveries.some(d=>d.constellation_id===s.id)?<Check size={16}/>:<ArrowRight size={16}/>}</button>)}</div></DialogContent></Dialog>
+ <Dialog open={finalOpen&&complete} onOpenChange={setFinalOpen}><DialogContent className="universe-dialog final-dialog"><svg className="final-constellation" viewBox="0 0 200 90" aria-label="Special anniversary constellation"><path d="M25 55L60 20L100 55L140 20L175 55L100 75L25 55" fill="none" stroke="currentColor"/>{[[25,55],[60,20],[100,55],[140,20],[175,55],[100,75]].map(([x,y],i)=><circle key={i} cx={x} cy={y} r="3" fill="currentColor"/>)}</svg><div className="eyebrow">YOU FOUND YOUR UNIVERSE</div><DialogTitle>All these stars.<br/>And still, you.</DialogTitle><DialogDescription>One last message, beneath the same sky.</DialogDescription><blockquote>{finalMessage}</blockquote><p className="sample-note">A draft anniversary message, waiting for your own words.</p><button className="primary-button" onClick={()=>setFinalOpen(false)}>Stay a little longer <Sparkles size={15}/></button></DialogContent></Dialog>
+ </main>;
 }
